@@ -1,0 +1,53 @@
+# Secrets & local environment overrides
+.env
+.env.*
+!.env.example
+
+# Isolated Python virtual environments
+.venvs/
+.venv/
+
+# Pipeline workspaces, outputs, media & downloaded models (anchored to root!)
+/workspaces/
+/outputs/
+/models/
+/state/
+/ref_docs/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
+*.log
+benchmarks/output/
+benchmarks/models/
+benchmarks/input/*.mp4
+benchmarks/input/*.MP4
+benchmarks/input/*.mov
+benchmarks/input/*.mkv
+benchmarks/input/*.wav
+
+# FlowRelay runtime, secrets, binaries & archived legacy snapshots
+flowrelay/venv/
+flowrelay/downloads/
+flowrelay/media_out/
+flowrelay/logs/
+flowrelay/sessions/
+flowrelay/storage/
+flowrelay/cloudflared.exe
+flowrelay/_legacy_archive/
+flowrelay/.pytest_cache/
+flowrelay/*.egg-info/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/

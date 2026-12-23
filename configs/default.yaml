@@ -1,0 +1,94 @@
+execution:
+  allow_external_translation: true    # Allows free-tier Gemini dubbing adaptation via GEMINI_API_KEY in .env
+  allow_external_tts: false           # Hard guard: keeps TTS 100% local unless explicitly opted in
+  offline_fallback_translator: nllb_local
+  worker_isolation: subprocess
+  device: auto                        # auto | cuda | cpu
+  max_vram_gb: 4.0
+  worker_timeout_sec: 1800
+  workspaces_dir: workspaces
+  outputs_dir: outputs
+  venvs_dir: .venvs
+  models_dir: models
+
+binaries:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe
+  rubberband: rubberband
+
+separation:
+  venv: sep
+  model: model_bs_roformer_ep_317_sdr_12.9755.ckpt
+  fallback_model: htdemucs
+  fp16: true
+  max_bleed_ratio_warn: 0.15
+
+transcription:
+  venv: asr_nllb
+  model: large-v3-turbo
+  compute_type: int8
+  vad_filter: true
+  min_silence_ms: 250
+  min_segment_sec: 2.0
+  max_segment_sec: 8.0
+
+reference_clip:
+  target_min_sec: 6.0
+  target_max_sec: 14.0
+  require_complete_sentences: true    # Prevents PRD-00 mid-clause reference truncation
+  candidate_count: 5
+  sample_rate: 24000
+  target_peak_dbfs: -3.0
+
+translation:
+  provider: gemini_api                # Primary: gemini_api (light Hinglish + acting direction); Offline: nllb_local
+  style: light_hinglish               # light_hinglish | conversational | pure_native
+  gemini_model: gemini-2.5-flash      # Verified live in PRD-00; configurable (e.g., gemini-3.5-flash-lite, gemini-3.8-flash)
+  gemini_api_key_env: GEMINI_API_KEY
+  venv: asr_nllb                      # Used only when provider == nllb_local
+  nllb_model: facebook/nllb-200-distilled-600M
+  ct2_model_dir: models/nllb-200-distilled-600M-ct2
+  beam_size: 4
+  glossary_dir: configs/glossaries
+
+tts:
+  provider: indic_parler_local        # Locked from SYSTEM_STATE.md after PRD-00 (bfloat16 + acting prompts, no ChatterboxVC)
+  venv: parler                        # parler | chatterbox | indicf5
+  parler_venv: parler
+  chatterbox_venv: chatterbox
+  indicf5_model: ai4bharat/IndicF5
+  parler_model: ai4bharat/indic-parler-tts
+  default_exaggeration: 0.70          # ChatterboxMultilingualTTS emotion intensity (0.25-1.5)
+  default_cfg_weight: 0.0             # 0.0 suppresses English accent bleed in cross-lingual Hindi
+  synthesis_strategy: segment_mode    # segment_mode | paragraph_mode
+  trim_silence_db: -42.0
+  max_internal_silence_ms: 450        # Compresses excessive internal TTS dead air (PRD-00 fix)
+  pad_silence_ms: 35
+  target_peak_dbfs: -2.0              # Prevents +0.07 dBFS clipping (PRD-00 fix)
+  max_clip_duration_sec: 25.0
+  require_consent_flag: true
+
+alignment:
+  solver: global_dp
+  min_stretch: 0.90
+  max_stretch: 1.15
+  overflow_policy: warn_and_relax     # strict | warn_and_relax
+  emergency_max_stretch: 1.25
+  allow_llm_overflow_rewrite: true    # Optional 1-pass Gemini shortening when LP overflows
+  min_gap_ms: 50
+  edge_fade_ms: 12
+  target_lufs: -14.0
+  true_peak_dbtp: -1.0
+  bgm_duck_db: -3.0
+  audio_bitrate: 192k
+  max_av_delta_ms: 20
+
+rotator:
+  enabled: true
+  db_path: state/api_key_rotator.db
+  max_inline_wait_seconds: 90
+  key_lease_ttl_seconds: 180
+  gemini_model_pool:
+    - gemini-3.8-flash
+    - gemini-3.5-flash
+    - gemini-2.5-flash

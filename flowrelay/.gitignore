@@ -1,0 +1,51 @@
+# Virtual env
+/venv/
+
+# Env files
+.env
+.env.*
+!.env.example
+
+# Binaries
+cloudflared.exe
+
+# DB files (keep ORM/migration Python modules!)
+/database/*.db
+/database/*.db-journal
+/database/*.db-wal
+/database/*.db-shm
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Sessions
+/sessions/
+*.session
+*.session-journal
+*.session-wal
+*.session-shm
+
+# Media, storage & legacy archive
+/downloads/
+/media_out/
+/storage/
+/_legacy_archive/
+/.pytest_cache/
+/*.egg-info/
+
+# Logs
+/logs/
+*.log
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Editor/OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

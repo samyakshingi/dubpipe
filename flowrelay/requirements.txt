@@ -1,0 +1,15 @@
+telethon
+SQLAlchemy
+apscheduler
+httpx
+pydantic
+requests
+python-dotenv
+Pillow
+ffmpeg-python
+google-genai
+python-telegram-bot>=21.0
+imagehash
+tzdata
+pytest
+pytest-asyncio

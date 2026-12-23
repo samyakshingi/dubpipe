@@ -1,0 +1,52 @@
+# 3-Tier Deterministic Spoken Urban Marathi (Devanagari) Glossary & Cleanup Rules
+
+language: mr
+script_unicode_range: ["0900", "097F"]
+aksharas_per_sec: 4.9
+
+# Tier 1: Source English normalizations applied before offline NLLB translation
+source_normalizations:
+  "5 AM": "five in the morning"
+  "24/7": "twenty four seven"
+  "game-changer": "game changer"
+  "100%": "one hundred percent"
+  "Part 2": "part two"
+  "Follow for part two": "Follow for part two"
+  "got an A": "got an A grade"
+
+# Tier 2: Post-translation literal-phrase fixes (keeps conversational Pune/Mumbai Marathi)
+post_replacements:
+  "कलनविधी": "एल्गोरिदम"
+  "सुसंगतता": "कंसिस्टेंसी"
+  "अधिसूचना": "नोटिफिकेशन"
+  "पालन करा": "फॉलो करा"
+  "भाग दोन साठी फॉलो करा": "पार्ट टू साठी फॉलो करा"
+  "भाग दोन": "पार्ट टू"
+  "दैत्य": "जायंट"
+
+# Tier 3: Whole-word Latin -> Devanagari phonetic replacements (safety pass for TTS hygiene)
+latin_to_native:
+  algorithm: "एल्गोरिदम"
+  startup: "स्टार्टअप"
+  dopamine: "डोपामाइन"
+  consistency: "कंसिस्टेंसी"
+  notification: "नोटिफिकेशन"
+  video: "व्हिडिओ"
+  reels: "रील्स"
+  reel: "रील"
+  youtube: "यूट्यूब"
+  instagram: "इंस्टाग्राम"
+  habit: "हॅबिट"
+  habits: "हॅबिट्स"
+  part: "पार्ट"
+  two: "टू"
+  follow: "फॉलो"
+  coffee: "कॉफी"
+  giant: "जायंट"
+  town: "टाउन"
+  diner: "डाइनर"
+  mayor: "मेयर"
+  phone: "फोन"
+  screen: "स्क्रीन"
+  story: "स्टोरी"
+  ai: "एआय"

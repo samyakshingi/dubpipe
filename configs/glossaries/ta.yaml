@@ -1,0 +1,44 @@
+# 3-Tier Deterministic Spoken Conversational Tamil Glossary & Cleanup Rules
+
+language: ta
+script_unicode_range: ["0B80", "0BFF"]
+aksharas_per_sec: 5.3
+
+# Tier 1: Source English normalizations applied before offline NLLB translation
+source_normalizations:
+  "5 AM": "five in the morning"
+  "24/7": "twenty four seven"
+  "game-changer": "game changer"
+  "100%": "one hundred percent"
+  "Part 2": "part two"
+  "Follow for part two": "Follow for part two"
+  "got an A": "got an A grade"
+
+# Tier 2: Post-translation literal-phrase fixes (keeps natural spoken Tamil)
+post_replacements:
+  "நெறிமுறை": "அல்காரிதம்"
+  "அறிவிப்பு": "நோட்டிபிகேஷன்"
+  "பாகம் இரண்டு": "பார்ட் டூ"
+
+# Tier 3: Whole-word Latin -> Tamil script phonetic replacements (safety pass for TTS hygiene)
+latin_to_native:
+  algorithm: "அல்காரிதம்"
+  startup: "ஸ்டார்ட்அப்"
+  dopamine: "டோபமைன்"
+  consistency: "கன்சிஸ்டென்சி"
+  notification: "நோட்டிபிகேஷன்"
+  video: "வீடியோ"
+  reels: "ரீல்ஸ்"
+  reel: "ரீல்"
+  youtube: "யூடியூப்"
+  instagram: "இன்ஸ்டாகிராம்"
+  follow: "ஃபாலோ"
+  part: "பார்ட்"
+  two: "டூ"
+  coffee: "காபி"
+  giant: "ஜயண்ட்"
+  town: "டவுன்"
+  phone: "போன்"
+  screen: "ஸ்கிரீன்"
+  story: "ஸ்டோரி"
+  ai: "ஏஐ"

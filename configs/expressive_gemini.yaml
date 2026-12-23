@@ -1,0 +1,114 @@
+# Opt-in expressive profile (best-first Gemini pool, pauses cleanly on exhaustion):
+# - Multimodal audio-aware Hinglish dubbing via gemini-3.8-flash (pool -> 3.5-flash -> 2.5-flash)
+# - Scene-grouped paragraph_mode synthesis via gemini_tts_api (preset voice Fenrir)
+# - fallback_provider: null (pauses with checkpoint rather than falling back to indic_parler_local)
+# Usage: dubpipe run <video> --config configs/expressive_gemini.yaml --confirm-consent
+
+execution:
+  allow_external_translation: true
+  allow_external_tts: true
+  offline_fallback_translator: nllb_local
+  offline_fallback_tts: indic_parler_local
+  worker_isolation: subprocess
+  device: auto
+  max_vram_gb: 4.0
+  worker_timeout_sec: 1800
+  workspaces_dir: workspaces
+  outputs_dir: outputs/expressive
+  venvs_dir: .venvs
+  models_dir: models
+
+binaries:
+  ffmpeg: ffmpeg
+  ffprobe: ffprobe
+  rubberband: rubberband
+
+separation:
+  venv: sep
+  model: model_bs_roformer_ep_317_sdr_12.9755.ckpt
+  fallback_model: htdemucs
+  fp16: true
+  max_bleed_ratio_warn: 0.15
+
+transcription:
+  venv: asr_nllb
+  model: large-v3-turbo
+  compute_type: int8
+  vad_filter: true
+  min_silence_ms: 250
+  min_segment_sec: 2.0
+  max_segment_sec: 8.0
+
+reference_clip:
+  target_min_sec: 6.0
+  target_max_sec: 14.0
+  require_complete_sentences: true
+  candidate_count: 5
+  sample_rate: 24000
+  target_peak_dbfs: -3.0
+
+translation:
+  provider: gemini_api
+  style: light_hinglish
+  gemini_model: gemini-3.8-flash
+  gemini_api_key_env: GEMINI_API_KEY
+  venv: asr_nllb
+  nllb_model: facebook/nllb-200-distilled-600M
+  ct2_model_dir: models/nllb-200-distilled-600M-ct2
+  beam_size: 4
+  glossary_dir: configs/glossaries
+
+tts:
+  provider: gemini_tts_api
+  fallback_provider: null
+  gemini_tts_model: gemini-3.8-flash-tts
+  gemini_tts_voice: auto
+  venv: parler
+  parler_venv: parler
+  chatterbox_venv: chatterbox
+  indicf5_model: ai4bharat/IndicF5
+  parler_model: ai4bharat/indic-parler-tts
+  default_exaggeration: 0.72
+  default_cfg_weight: 0.0
+  synthesis_strategy: paragraph_mode
+  paragraph_max_segments: 8
+  paragraph_max_gap_ms: 1000
+  paragraph_max_slot_sec: 30.0
+  trim_silence_db: -42.0
+  max_internal_silence_ms: 380
+  pad_silence_ms: 30
+  target_peak_dbfs: -2.0
+  max_clip_duration_sec: 25.0
+  require_consent_flag: true
+  require_uniform_model: true
+  uniform_model_policy: pause_on_stepdown
+
+alignment:
+  solver: global_dp
+  min_stretch: 0.90
+  max_stretch: 1.15
+  overflow_policy: warn_and_relax
+  emergency_max_stretch: 1.25
+  allow_llm_overflow_rewrite: true
+  min_gap_ms: 50
+  edge_fade_ms: 12
+  target_lufs: -14.0
+  true_peak_dbtp: -1.0
+  bgm_duck_db: -3.0
+  audio_bitrate: 192k
+  max_av_delta_ms: 20
+
+rotator:
+  enabled: true
+  db_path: state/api_key_rotator.db
+  max_inline_wait_seconds: 90
+  key_lease_ttl_seconds: 180
+  gemini_model_pool:
+    - gemini-3.8-flash
+    - gemini-3.5-flash
+    - gemini-2.5-flash
+  gemini_tts_model_pool:
+    - gemini-3.8-flash-tts
+    - gemini-3.1-flash-tts-preview
+    - gemini-3.8-flash-lite-tts
+    - gemini-2.5-flash-preview-tts

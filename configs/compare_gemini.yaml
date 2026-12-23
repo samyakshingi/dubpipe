@@ -1,0 +1,51 @@
+# Apples-to-apples comparison profile A: Gemini 3.8 Flash TTS (ref_docs matched Hinglish)
+execution:
+  allow_external_translation: true
+  allow_external_tts: true
+  offline_fallback_translator: nllb_local
+  offline_fallback_tts: indic_parler_local
+  worker_isolation: subprocess
+  device: auto
+  max_vram_gb: 4.0
+  worker_timeout_sec: 1800
+  workspaces_dir: workspaces
+  outputs_dir: outputs/compare_gemini
+  venvs_dir: .venvs
+  models_dir: models
+
+translation:
+  provider: gemini_api
+  style: light_hinglish
+  gemini_model: gemini-3.8-flash
+  gemini_api_key_env: GEMINI_API_KEY
+
+tts:
+  provider: gemini_tts_api
+  fallback_provider: null
+  gemini_tts_model: gemini-3.8-flash-tts
+  gemini_tts_voice: Fenrir
+  synthesis_strategy: paragraph_mode
+  paragraph_max_segments: 8
+  paragraph_max_gap_ms: 1000
+  paragraph_max_slot_sec: 30.0
+  trim_silence_db: -42.0
+  max_internal_silence_ms: 360
+  pad_silence_ms: 30
+  target_peak_dbfs: -2.0
+  max_clip_duration_sec: 25.0
+  require_consent_flag: true
+
+rotator:
+  enabled: true
+  db_path: state/api_key_rotator.db
+  max_inline_wait_seconds: 90
+  key_lease_ttl_seconds: 180
+  gemini_model_pool:
+    - gemini-3.8-flash
+    - gemini-3.5-flash
+    - gemini-2.5-flash
+  gemini_tts_model_pool:
+    - gemini-3.8-flash-tts
+    - gemini-3.1-flash-tts-preview
+    - gemini-3.8-flash-lite-tts
+    - gemini-2.5-flash-preview-tts

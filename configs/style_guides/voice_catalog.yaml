@@ -1,0 +1,127 @@
+# DubPipe Approved Voice Casting Catalog (alec / en-GB explicitly excluded by user)
+# Single source of truth consumed by Stage 5 (gemini_api.py) and Stage 6 (voice_catalog.py)
+
+version: 1
+
+excluded_voices:
+  gemini: []
+  speechify:
+    - alec  # en-GB — deselected by user
+
+voices:
+  gemini:
+    Fenrir:
+      gender: male
+      f0_hz: 146
+      centroid_hz: 2349
+      tone: "Crisp grounded-bright urban storyteller with clear tension control"
+      best_genres: [what_if_explainer, mystery_suspense, folklore_suspense_fable]
+      pacing: "medium to fast"
+    Zubenelgenubi:
+      gender: male
+      f0_hz: 141
+      centroid_hz: 1947
+      tone: "Smooth warm-cinematic close-mic narrator; less sibilant than Fenrir"
+      best_genres: [nostalgic_pop_culture, mystery_suspense, folklore_suspense_fable, what_if_explainer]
+      pacing: "slow to medium"
+    Orus:
+      gender: male
+      f0_hz: 153
+      centroid_hz: 2211
+      tone: "Crisp assertive explainer with punchy authority"
+      best_genres: [history_social_explainer, finance_scam_thriller, what_if_explainer]
+      pacing: "medium to fast"
+    Achird:
+      gender: male
+      f0_hz: 168
+      centroid_hz: 2258
+      tone: "Youthful, high-energy, wide pitch swing for snappy hooks"
+      best_genres: [personal_finance_micro_story, finance_scam_thriller, fast_comedy_explainer]
+      pacing: "fast"
+
+  speechify:
+    aamir:
+      accent: ur-IN
+      f0_hz: 122
+      centroid_hz: 1771
+      tone: "Closest match to IMG_8310-8312; crisp conversational creator"
+      best_genres: [what_if_explainer, mystery_suspense]
+      pacing: "medium to fast"
+    aftab:
+      accent: ur-IN
+      f0_hz: 122
+      centroid_hz: 1871
+      tone: "Warm conversational with wider expressive swing"
+      best_genres: [finance_scam_thriller, mystery_suspense, what_if_explainer]
+      pacing: "medium to fast"
+    aarav:
+      accent: te-IN
+      f0_hz: 124
+      centroid_hz: 1566
+      tone: "Warm grounded mid-low creator cadence"
+      best_genres: [what_if_explainer, history_social_explainer]
+      pacing: "medium"
+    abhay:
+      accent: hi-IN
+      f0_hz: 121
+      centroid_hz: 1448
+      tone: "Darker steady chest voice"
+      best_genres: [folklore_suspense_fable, calm_explainer]
+      pacing: "slow to medium"
+    abhijit:
+      accent: bn-IN
+      f0_hz: 144
+      centroid_hz: 1648
+      tone: "Expressive empathetic tone suited for emotional stories"
+      best_genres: [nostalgic_pop_culture]
+      pacing: "medium"
+    amey:
+      accent: mr-IN
+      f0_hz: 159
+      centroid_hz: 1665
+      tone: "Bright upbeat energy suited for short micro-dialogues"
+      best_genres: [personal_finance_micro_story]
+      pacing: "fast"
+    alok:
+      accent: hi-IN
+      f0_hz: 112
+      centroid_hz: 2299
+      tone: "Deep heavy chest voice for horror, suspense, and folklore"
+      best_genres: [folklore_suspense_fable, horror_story]
+      pacing: "slow to medium"
+    aadi:
+      accent: hi-IN
+      f0_hz: 115
+      centroid_hz: 1707
+      tone: "Neutral grounded baseline narrator"
+      best_genres: [general_explainer, mystery_suspense]
+      pacing: "medium"
+
+genre_defaults:
+  what_if_explainer:
+    gemini: Fenrir
+    speechify: aamir
+  history_social_explainer:
+    gemini: Orus
+    speechify: aarav
+  finance_scam_thriller:
+    gemini: Orus
+    speechify: aftab
+  nostalgic_pop_culture:
+    gemini: Zubenelgenubi
+    speechify: abhijit
+  folklore_suspense_fable:
+    gemini: Zubenelgenubi
+    speechify: alok
+  horror_story:
+    gemini: Zubenelgenubi
+    speechify: alok
+  mystery_suspense:
+    gemini: Zubenelgenubi
+    speechify: aamir
+  personal_finance_micro_story:
+    gemini: Achird
+    speechify: amey
+  default:
+    gemini: Fenrir
+    speechify: aamir

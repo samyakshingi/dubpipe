@@ -1,0 +1,111 @@
+# DubPipe 11-Video Reference Style Guide (distilled from ref_docs/IMG_8303..8327)
+# Single source of truth consumed by Stage 5 (gemini_api.py) and .agents/skills/dubpipe-hinglish-script
+
+version: 1
+source_corpus:
+  count: 11
+  videos:
+    - IMG_8303
+    - IMG_8304
+    - IMG_8305
+    - IMG_8306
+    - IMG_8308
+    - IMG_8309
+    - IMG_8310
+    - IMG_8311
+    - IMG_8312
+    - IMG_8326
+    - IMG_8327
+
+global_rules:
+  target_aksharas_per_sec: 5.9
+  brisk_explainer_aksharas_per_sec: 7.2
+  brisk_source_syl_per_sec_threshold: 4.8
+  acceptable_akshara_rate_range: [5.4, 7.6]
+  target_slot_fill_ratio: [0.85, 0.98]
+  max_drift_target_ms: 300
+  deployment_lessons:
+    - "Empirical TTS rate varies strongly by reel pacing: dramatic suspense (test_reel, src 4.66 syl/s) speaks ~5.86-6.31 ak/s, while brisk science explainers (test_reel2, src 4.95 syl/s) speak ~7.82 ak/s on BOTH Gemini 3.8 and Speechify simba-3.5."
+    - "Two-sided fill check: avoid BOTH overflow (>1.15x) AND under-fill (<0.82x, roomy dead air that loses viewer attention)."
+    - "On SFX-only reels (bgm_rms_dbfs < -45.0, no continuous music bed), enable Stage 8 SFX-bed bleed gate (-24 dB when Hindi dub is silent inside original speech windows and local bgm < -42 dBFS) so residual English whispers stay inaudible while real SFX spikes pass untouched."
+    - "HTTP 404 from key-restricted models (e.g., AQ.* Gemini keys calling gemini-2.5-flash) must rotate immediately per-(key, model) with 6h TTL instead of retrying 3x as transient."
+    - "Cap primary_transient_max_attempts=2 so live Google 503 outages step down cleanly instead of stalling 5+ minutes."
+    - "Never send prose acting notes inside contents[0] for gemini-3.*-tts (rejects systemInstruction and may read notes aloud)."
+    - "Never rely on em-dash SSML <break> tags in Speechify simba-3.5; replace '—' with ', '."
+    - "Check adjacent segments for duplicated payoff phrases (e.g., ending seg 23 with 'containment building' when seg 24 opens with it)."
+    - "Exclude deselected voice 'alec' (en-GB) in voice_catalog.yaml and use voice: auto for LLM casting by genre/pacing."
+  script_policy:
+    hindi_text_script: devanagari_only_for_stage5
+    mixed_hinglish_pronunciation_source: configs/glossaries/hi.yaml#tts_pronunciation_fixes
+    declarative_end_punct: "।"
+    avoid_ssml_em_dash: true
+  anti_patterns:
+    broken_contractions: ["ग्रैमा", "बुनदे"]
+    forced_shuddh_hindi: ["दैत्य", "विशालकाय", "कस्बा", "कस्बे", "शुक्रिया", "पालन करें", "स्थानांतरित"]
+    filler_verb_tails: ["रहता है", "कहना पड़ता है कि", "जाकर", "बोला था", "उसे काटकर"]
+    structural_errors:
+      - "Splitting a tight clause across a hard segment pause (e.g., ending seg 1 mid-phrase before a beat)"
+      - "Dropping a later callback word that pays off an earlier setup line"
+      - "Using English slang inside classic Indian folklore or period suspense reels"
+      - "Specifying noisy unvoiced whisper hiss or radio/room EQ shifts that break narrator consistency"
+
+genres:
+  what_if_explainer:
+    label: "Witty 'What If' Urban Explainer"
+    reference_videos: [IMG_8310, IMG_8311, IMG_8312]
+    acoustic_profile: "F0 123–136 Hz, Centroid 1560–1860 Hz, brisk grounded chest voice"
+    english_mix_pct: [35, 40]
+    hook_pattern: "Instant absurd premise ('What if कल सुबह...', 'So basically...'), deadpan escalation"
+    voice_energy: "Conversational, dry smirk on irony, tight hushed low-chest tension on twists"
+    cta_pattern: "Crisp 1-beat close ('पार्ट टू के लिए फॉलो करो।')"
+    natural_english_examples: ["scenario", "actually", "normal", "problem", "mayor", "freeze", "diner", "homework", "calling buddy"]
+
+  history_social_explainer:
+    label: "Social-History / Civilization Explainer"
+    reference_videos: [IMG_8303]
+    acoustic_profile: "F0 ~218 Hz (high creator energy), Centroid ~1894 Hz, ~3.47 w/s"
+    english_mix_pct: [15, 20]
+    hook_pattern: "Direct provocative question + 'आओ बताता हूँ ये सब शुरू कैसे हुआ'"
+    voice_energy: "Assertive, thesis-to-twist contrast ('सिर्फ खाना नहीं उगाया, hierarchy भी उगाई')"
+    cta_pattern: "Friendly creator bond ('तो अपने भाई को फॉलो कर लो!')"
+    natural_english_examples: ["lifestyle", "resource store", "matrix में glitch", "agriculture", "hierarchy"]
+
+  finance_scam_thriller:
+    label: "Finance / Business Case Study & Scam Thriller"
+    reference_videos: [IMG_8305, IMG_8306]
+    acoustic_profile: "F0 179–199 Hz, Centroid 1810–2130 Hz, crisp rhythmic punch"
+    english_mix_pct: [25, 35]
+    hook_pattern: "Staccato rhetorical hook ('है ना?') or counter-intuitive deal ('बदले में ₹1 नहीं लिया!')"
+    voice_energy: "High-energy pivot on 'But...' / 'अब असली डर!', compressed dialogue, exact concrete numbers"
+    cta_pattern: "Interactive quiz or comment-keyword CTA ('अब बताओ मैं किसकी बात कर रहा हूँ?' / 'Comment में लिखिए JDA')"
+    natural_english_examples: ["stock market", "clerk", "broker", "perception", "plot", "flat", "builder", "cash", "agreement", "tax"]
+
+  nostalgic_pop_culture:
+    label: "Emotional / Nostalgic Pop-Culture Reframe"
+    reference_videos: [IMG_8308]
+    acoustic_profile: "F0 ~144 Hz, Centroid ~1780 Hz, warm steady cadence (~2.97 w/s)"
+    english_mix_pct: [20, 25]
+    hook_pattern: "Shared childhood assumption -> sudden inversion ('सबको लगता था वो villain था... लेकिन...')"
+    voice_energy: "Warm empathetic chest voice shifting from lighthearted memory to heartfelt realization"
+    cta_pattern: "Poetic parallel contrast ('हम हाई स्कोर बचा रहे थे... और वो... हमारी ज़िंदगी।')"
+    natural_english_examples: ["villain", "high score", "train", "hero"]
+
+  folklore_suspense_fable:
+    label: "Classic Folklore / Suspense / Moral Fable"
+    reference_videos: [IMG_8304, IMG_8309]
+    acoustic_profile: "F0 111–117 Hz, Centroid 1042–2053 Hz, deep dramatic storytelling"
+    english_mix_pct: [0, 10]
+    hook_pattern: "Atmospheric setup + concrete image ('दस साल तक राजा बिना देखे फल फेंकता रहा...')"
+    voice_energy: "Low rich narrative tension, deliberate micro-pause before twist ('ये सुनकर... पेड़ चुप हो गया')"
+    cta_pattern: "Cliffhanger ('अगले भाग में...') or reflective share ('अगर बात दिल पर लगी हो तो शेयर करके फॉलो कर देना')"
+    natural_english_examples: []
+
+  personal_finance_micro_story:
+    label: "Personal Finance Micro-Dialogue (~35s)"
+    reference_videos: [IMG_8326, IMG_8327]
+    acoustic_profile: "F0 122–154 Hz, wide IQR 79–89 Hz, punchy character beats"
+    english_mix_pct: [15, 25]
+    hook_pattern: "Shocking wallet stat ('आपकी रोज़ की चाय ₹1 करोड़ की हो सकती है!')"
+    voice_energy: "Snappy two-voice micro-dialogue ('दादाजी/काका बोले... रोहन बोला...') + crisp math payoff"
+    cta_pattern: "Memorable maxim + comment prompt ('चाय मत छोड़ो, invest करना मत भूलो। नीचे comment करो!')"
+    natural_english_examples: ["pizza", "SIP", "return", "compounding", "invest", "comment"]

@@ -132,3 +132,60 @@ def test_orphan_trailing_segment_merges_when_close() -> None:
     segs = group_words_into_utterances([_raw_seg(words)], min_segment_sec=2.0, max_segment_sec=8.0)
     assert len(segs) == 1
     assert segs[0].source_text == "Nobody ever dared to lie. Ever."
+
+
+def test_drops_impossible_whisper_hallucination_tail_keeps_real_speech() -> None:
+    raw = [
+        _raw_seg(
+            [
+                {"word": "Somebody", "start_ms": 1000, "end_ms": 1500},
+                {"word": "starts", "start_ms": 1550, "end_ms": 1950},
+                {"word": "lowering", "start_ms": 2000, "end_ms": 2500},
+                {"word": "the", "start_ms": 2550, "end_ms": 2700},
+                {"word": "ladder.", "start_ms": 2750, "end_ms": 3300},
+            ]
+        ),
+        _raw_seg(
+            [
+                {
+                    "word": "The little girl looks at her. The little girl looks at her.",
+                    "start_ms": 4000,
+                    "end_ms": 4240,
+                }
+            ]
+        ),
+        _raw_seg(
+            [
+                {
+                    "word": "The little girl looks at her. The little girl looks at her.",
+                    "start_ms": 4900,
+                    "end_ms": 5040,
+                }
+            ]
+        ),
+    ]
+    segs = group_words_into_utterances(raw, min_segment_sec=2.0, max_segment_sec=8.0)
+    assert len(segs) == 1
+    assert segs[0].source_text == "Somebody starts lowering the ladder."
+
+    # Normal-paced intentional repetition must NOT be dropped.
+    legit = [
+        _raw_seg(
+            [
+                {"word": "Do", "start_ms": 0, "end_ms": 250},
+                {"word": "not", "start_ms": 300, "end_ms": 600},
+                {"word": "open", "start_ms": 650, "end_ms": 1050},
+                {"word": "it.", "start_ms": 1100, "end_ms": 1400},
+            ]
+        ),
+        _raw_seg(
+            [
+                {"word": "Do", "start_ms": 2200, "end_ms": 2450},
+                {"word": "not", "start_ms": 2500, "end_ms": 2800},
+                {"word": "open", "start_ms": 2850, "end_ms": 3250},
+                {"word": "it.", "start_ms": 3300, "end_ms": 3600},
+            ]
+        ),
+    ]
+    legit_segs = group_words_into_utterances(legit, min_segment_sec=1.0, max_segment_sec=8.0)
+    assert len(legit_segs) == 2

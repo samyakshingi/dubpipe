@@ -270,3 +270,43 @@ def test_estimate_reel_target_rate_adapts_to_source_pacing() -> None:
     ]
     assert estimate_reel_target_rate(slow_segs) == 5.9
     assert estimate_reel_target_rate(brisk_segs) == 7.2
+
+
+def test_gemini_max_tokens_and_truncated_json_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "TEST_KEY")
+    cfg = load_config()
+    truncated = HttpResponse(
+        status_code=200,
+        headers={},
+        raw_bytes=b"",
+        json_body={
+            "candidates": [
+                {
+                    "finishReason": "MAX_TOKENS",
+                    "content": {"parts": [{"text": '{"reel_genre_tone":"horror","seg'}]},
+                }
+            ]
+        },
+    )
+    translator = GeminiTranslator(cfg, transport=_MockHttpTransport([truncated]))
+    with pytest.raises(DubPipeError, match="MAX_TOKENS"):
+        translator.translate_segments([_sample_segments()[0]], "en", "hi", tmp_path)
+
+    bad_stop = HttpResponse(
+        status_code=200,
+        headers={},
+        raw_bytes=b"",
+        json_body={
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {"parts": [{"text": '{"broken_json":'}]},
+                }
+            ]
+        },
+    )
+    translator2 = GeminiTranslator(cfg, transport=_MockHttpTransport([bad_stop]))
+    with pytest.raises(DubPipeError, match="finishReason='STOP'"):
+        translator2.translate_segments([_sample_segments()[0]], "en", "hi", tmp_path)

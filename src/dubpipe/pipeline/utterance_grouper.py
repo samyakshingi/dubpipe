@@ -107,6 +107,45 @@ def _choose_ceiling_split_index(buf: list[_WordToken]) -> int:
     return n
 
 
+def _norm_compare(text: str) -> str:
+    return re.sub(r"[^a-z0-9\s]+", "", text.lower()).strip()
+
+
+def _has_impossible_repeat_loop(text: str) -> bool:
+    """Detect a >=3-word phrase repeated consecutively >=2 times inside one segment."""
+    words = _norm_compare(text).split()
+    n = len(words)
+    if n < 6:
+        return False
+    for phrase_len in range(3, n // 2 + 1):
+        for start in range(0, n - 2 * phrase_len + 1):
+            first = words[start : start + phrase_len]
+            second = words[start + phrase_len : start + 2 * phrase_len]
+            if first == second:
+                return True
+    return False
+
+
+def _drop_whisper_hallucination_tail(segments: list[Segment]) -> list[Segment]:
+    """Drop physically impossible trailing Whisper loop segments (>12.5 words/s repeated)."""
+    cleaned = list(segments)
+    while len(cleaned) >= 2:
+        cur = cleaned[-1]
+        prev = cleaned[-2]
+        cur_words = _norm_compare(cur.source_text).split()
+        dur_ms = max(0, cur.end_ms - cur.start_ms)
+        too_fast = len(cur_words) >= 3 and dur_ms < len(cur_words) * 80
+        same_as_prev = (
+            bool(cur_words)
+            and _norm_compare(cur.source_text) == _norm_compare(prev.source_text)
+        )
+        if too_fast and (same_as_prev or _has_impossible_repeat_loop(cur.source_text)):
+            cleaned.pop()
+            continue
+        break
+    return cleaned
+
+
 def group_words_into_utterances(
     raw_segments: list[dict[str, Any]],
     *,
@@ -211,4 +250,4 @@ def group_words_into_utterances(
         )
         prev_end_ms = end_ms
 
-    return segments
+    return _drop_whisper_hallucination_tail(segments)

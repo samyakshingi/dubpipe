@@ -490,10 +490,17 @@ class GeminiTranslator:
             content = cand0.get("content") if isinstance(cand0, dict) else None
             parts = content.get("parts") if isinstance(content, dict) else None
             txt = parts[0].get("text") if isinstance(parts, list) and parts else None
+            finish = cand0.get("finishReason") if isinstance(cand0, dict) else None
             if not isinstance(txt, str) or not txt.strip():
-                finish = cand0.get("finishReason") if isinstance(cand0, dict) else None
                 raise ProviderCallError(
                     f"Gemini returned empty/no-text candidate (finishReason={finish!r})",
+                    status_code=503,
+                    headers=resp.headers,
+                    body_text=f"finishReason={finish}",
+                )
+            if finish == "MAX_TOKENS":
+                raise ProviderCallError(
+                    f"Gemini truncated structured JSON output (finishReason={finish!r})",
                     status_code=503,
                     headers=resp.headers,
                     body_text=f"finishReason={finish}",
@@ -536,11 +543,19 @@ class GeminiTranslator:
             self.last_key_alias = env_var
         self.last_elapsed_sec = round(time.perf_counter() - t0, 2)
 
+        raw_text = ""
+        finish_reason: str | None = None
         try:
-            raw_text = resp.json_body["candidates"][0]["content"]["parts"][0]["text"]
+            cand0 = resp.json_body["candidates"][0]
+            finish_reason = cand0.get("finishReason") if isinstance(cand0, dict) else None
+            raw_text = cand0["content"]["parts"][0]["text"]
             parsed = _GeminiDubbingResponse.model_validate_json(raw_text)
         except (KeyError, IndexError, TypeError, ValidationError) as exc:
-            raise DubPipeError(f"Failed to parse Gemini dubbing response: {exc}") from exc
+            tail = " ".join(raw_text[-240:].split()) if isinstance(raw_text, str) else ""
+            raise DubPipeError(
+                f"Failed to parse Gemini dubbing response "
+                f"(finishReason={finish_reason!r}, tail={tail!r}): {exc}"
+            ) from exc
 
         expected_ids = [s.id for s in requested_segments]
         expected_set = set(expected_ids)

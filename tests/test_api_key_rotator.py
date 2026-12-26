@@ -212,7 +212,7 @@ def test_multithread_and_multiprocess_leasing_and_expired_reap(tmp_path: Path) -
         _, stderr = p.communicate(timeout=30)
         assert p.returncode == 0, f"Subprocess failed: {stderr}"
 
-    snap = rot.db.get_status_snapshot()
+    snap = rot.db.get_status_snapshot(now=clk())
     total_reqs = sum(q["requests_today"] for q in snap.quotas if q["model_name"] == "m1")
     assert total_reqs == 40
     assert snap.active_leases == []
@@ -256,7 +256,7 @@ def test_per_model_isolation_quota_groups_and_global_disables(tmp_path: Path) ->
     res = rot.execute(provider="gemini", model_pool=["model_a"], job_id="j1", fn=_fn_group)
     assert res.value == "K3:model_a"
     # Verify K1 & K2 are EXHAUSTED on model_a (NOT BILLING_EXHAUSTED!)
-    snap = rot.db.get_status_snapshot()
+    snap = rot.db.get_status_snapshot(now=clk())
     assert all(k["status"] == "ACTIVE" for k in snap.keys)
     q_map = {(q["key_alias"], q["model_name"]): q["status"] for q in snap.quotas}
     assert q_map[("GEMINI_API_KEY_1", "model_a")] == "EXHAUSTED"
@@ -275,7 +275,7 @@ def test_per_model_isolation_quota_groups_and_global_disables(tmp_path: Path) ->
 
     res2 = rot.execute(provider="gemini", model_pool=["model_402"], job_id="j2", fn=_fn_402)
     assert res2.value in ("K2", "K3")
-    k_statuses = {k["key_alias"]: k["status"] for k in rot.db.get_status_snapshot().keys}
+    k_statuses = {k["key_alias"]: k["status"] for k in rot.db.get_status_snapshot(now=clk()).keys}
     assert k_statuses["GEMINI_API_KEY_1"] == "BILLING_EXHAUSTED"
 
     # 401/403 disables K2 globally as INVALID
@@ -286,7 +286,7 @@ def test_per_model_isolation_quota_groups_and_global_disables(tmp_path: Path) ->
 
     res3 = rot.execute(provider="gemini", model_pool=["model_401"], job_id="j3", fn=_fn_401)
     assert res3.value == "K3"
-    k_statuses = {k["key_alias"]: k["status"] for k in rot.db.get_status_snapshot().keys}
+    k_statuses = {k["key_alias"]: k["status"] for k in rot.db.get_status_snapshot(now=clk()).keys}
     assert k_statuses["GEMINI_API_KEY_2"] == "INVALID"
 
 

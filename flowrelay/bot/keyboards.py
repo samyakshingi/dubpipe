@@ -73,7 +73,7 @@ def build_approval_keyboard(job_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("✅ Approve (IST)", callback_data=_cb("approve", job_id)),
+                InlineKeyboardButton("✅ Add to Queue", callback_data=_cb("approve", job_id)),
                 InlineKeyboardButton("⚡ Post Now", callback_data=_cb("postnow", job_id)),
             ],
             [

@@ -19,6 +19,8 @@ _BRAND_COLUMNS: dict[str, str] = {
 
 _POST_COLUMNS: dict[str, str] = {
     "external_permalink": "VARCHAR(512)",
+    "publish_instagram_override": "BOOLEAN",
+    "publish_youtube_override": "BOOLEAN",
 }
 
 _DUB_RUN_COLUMNS: dict[str, str] = {

@@ -11,5 +11,9 @@ google-genai
 python-telegram-bot>=21.0
 imagehash
 tzdata
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+PyYAML>=6.0
 pytest
 pytest-asyncio

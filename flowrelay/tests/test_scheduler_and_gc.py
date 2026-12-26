@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from flowrelay.config.settings import IST_TIMEZONE
 from flowrelay.database.migrations import ensure_schema
-from flowrelay.database.models import DubRun, Job, JobStatus, MediaType, Post
+from flowrelay.database.models import DubRun, Job, JobStatus, MediaType, Post, PostPublication
 from flowrelay.database.session import create_sqlite_engine
 from flowrelay.publishers.base import BasePublisher, PublishResult
 from flowrelay.scheduler.cron_engine import build_async_scheduler, run_scheduler_tick
@@ -75,21 +75,16 @@ async def test_scheduler_ist_windows_cooldown_override_and_dlq(tmp_path: Path) -
         )
         session.commit()
 
-        # 14:00 IST -> outside window, must hold
-        t_off = datetime(2026, 12, 23, 14, 0, tzinfo=IST_TIMEZONE)
-        assert await run_scheduler_tick(session, pub, tunnel, now_ist=t_off) is None
-        assert len(pub.calls) == 0
-
-        # 09:00 IST -> inside window, publishes via real callback
-        t_on = datetime(2026, 12, 23, 9, 0, tzinfo=IST_TIMEZONE)
-        res_job = await run_scheduler_tick(session, pub, tunnel, now_ist=t_on)
+        # 14:00 IST (no IST window restriction!) -> publishes immediately when 2h clear
+        t_start = datetime(2026, 12, 23, 14, 0, tzinfo=IST_TIMEZONE)
+        res_job = await run_scheduler_tick(session, pub, tunnel, now_ist=t_start)
         assert res_job is not None and res_job.job_id == j1.job_id
         assert len(pub.calls) == 1
         session.refresh(j1)
         assert j1.status == JobStatus.PUBLISHED
         assert j1.posts[0].external_permalink == "https://instagram.com/reel/ext_1"
 
-        # Add a second APPROVED job 20m later -> blocked by 60m cooldown
+        # Add a second APPROVED job -> blocked at +119m by rolling 2h cooldown
         j2 = Job(source_platform="telegram", status=JobStatus.APPROVED)
         session.add(j2)
         session.flush()
@@ -103,12 +98,12 @@ async def test_scheduler_ist_windows_cooldown_override_and_dlq(tmp_path: Path) -
         )
         session.commit()
         assert (
-            await run_scheduler_tick(session, pub, tunnel, now_ist=t_on + timedelta(minutes=20))
+            await run_scheduler_tick(session, pub, tunnel, now_ist=t_start + timedelta(minutes=119))
             is None
         )
         assert len(pub.calls) == 1
 
-        # PUBLISHING_NOW bypasses both IST window and 60m cooldown!
+        # PUBLISHING_NOW bypasses the 2h cooldown immediately!
         j_now = Job(source_platform="telegram", status=JobStatus.PUBLISHING_NOW)
         session.add(j_now)
         session.flush()
@@ -121,11 +116,58 @@ async def test_scheduler_ist_windows_cooldown_override_and_dlq(tmp_path: Path) -
             )
         )
         session.commit()
-        urgent_res = await run_scheduler_tick(session, pub, tunnel, now_ist=t_off)
+        urgent_res = await run_scheduler_tick(
+            session, pub, tunnel, now_ist=t_start + timedelta(minutes=30)
+        )
         assert urgent_res is not None and urgent_res.job_id == j_now.job_id
         assert len(pub.calls) == 2
 
+        # Once 2h passes after the latest publish (t_start + 30m + 121m = +151m), j2 auto-publishes!
+        res_j2 = await run_scheduler_tick(
+            session, pub, tunnel, now_ist=t_start + timedelta(minutes=151)
+        )
+        assert res_j2 is not None and res_j2.job_id == j2.job_id
+        assert len(pub.calls) == 3
+
+        # Partial publication (e.g. YT PUBLISHED 10m ago while Job isn't PUBLISHED) also holds 2h!
+        j_partial = Job(source_platform="telegram", status=JobStatus.APPROVED)
+        j_waiting = Job(source_platform="telegram", status=JobStatus.APPROVED)
+        session.add_all([j_partial, j_waiting])
+        session.flush()
+        p_partial = Post(
+            job_id=j_partial.job_id,
+            media_type=MediaType.REEL,
+            asset_paths=["downloads/part.mp4"],
+            cjp_caption="Partial",
+        )
+        session.add_all(
+            [
+                p_partial,
+                Post(
+                    job_id=j_waiting.job_id,
+                    media_type=MediaType.REEL,
+                    asset_paths=["downloads/wait.mp4"],
+                    cjp_caption="Waiting",
+                ),
+            ]
+        )
+        session.flush()
+        t_after = t_start + timedelta(minutes=400)
+        session.add(
+            PostPublication(
+                post_id=p_partial.post_id,
+                platform="youtube",
+                status="PUBLISHED",
+                external_post_id="yt_partial",
+                published_at=t_after - timedelta(minutes=10),
+            )
+        )
+        session.commit()
+        assert await run_scheduler_tick(session, pub, tunnel, now_ist=t_after) is None
+        assert len(pub.calls) == 3
+
         # 3 consecutive failures -> FAILED_PUBLISH DLQ + secret redacted
+        t_off = t_after
         fail_pub = _FakePublisher(fail_times=3)
         j_fail = Job(source_platform="telegram", status=JobStatus.PUBLISHING_NOW)
         session.add(j_fail)

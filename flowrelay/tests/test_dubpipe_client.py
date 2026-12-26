@@ -94,3 +94,22 @@ async def test_client_forces_utf8_subprocess_for_devanagari_json(
     fb = await client.apply_feedback("j_utf8", "2: नया हिंदी टेक्स्ट।", tmp_path / "cfg.yaml")
     assert fb.status == "ok" and fb.parsed_json is not None
     assert fb.parsed_json["segment_edits"][0]["new_target_text"] == "नया लाइन।"
+
+
+@pytest.mark.asyncio
+async def test_client_falls_back_to_redacted_stdout_on_exit_1_when_stderr_empty(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "stdout_err_cli.py"
+    script.write_text(
+        "import sys\n"
+        "print('Error: Bad response with key AIzaSySECRET1234567890XYZ')\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    client = DubPipeClient([sys.executable, str(script)], cwd=tmp_path, timeout_sec=10)
+    res = await client.resume_dub("j_fail", tmp_path / "cfg.yaml")
+    assert res.status == "error" and res.returncode == 1
+    assert "Bad response" in res.stderr_tail
+    assert "AIzaSySECRET1234567890XYZ" not in res.stderr_tail
+    assert "<REDACTED_KEY>" in res.stderr_tail

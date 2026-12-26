@@ -21,6 +21,10 @@ dependencies = [
     "python-telegram-bot>=21.0",
     "imagehash>=4.3",
     "tzdata",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -33,6 +37,8 @@ dev = [
 package-dir = { "flowrelay" = "." }
 packages = [
     "flowrelay",
+    "flowrelay.api",
+    "flowrelay.api.routes",
     "flowrelay.bot",
     "flowrelay.config",
     "flowrelay.database",

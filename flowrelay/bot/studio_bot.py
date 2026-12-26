@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
-from telegram import Update
+from telegram import BotCommand, BotCommandScopeChat, MenuButtonCommands, Update
 from telegram.error import TimedOut
 from telegram.ext import (
     Application,
@@ -40,7 +41,11 @@ from flowrelay.database.models import (
     ReviewStatus,
 )
 from flowrelay.publishers.base import BasePublisher
-from flowrelay.scheduler.cron_engine import publish_job_now
+from flowrelay.scheduler.cron_engine import (
+    get_cooldown_remaining_seconds,
+    publish_job_now,
+    run_scheduler_tick,
+)
 from flowrelay.utils.logging_setup import setup_logger
 from flowrelay.utils.preview_proxy import prepare_telegram_preview
 from flowrelay.workers.dubpipe_client import DubPipeClient, redact_secrets
@@ -56,6 +61,16 @@ _TG_UPLOAD_READ_TIMEOUT = 180
 _TG_UPLOAD_WRITE_TIMEOUT = 180
 _TG_POOL_TIMEOUT = 30
 _HASHTAG_LINE_RE = re.compile(r"^(?:#[\w\u0900-\u097F\u0B80-\u0BFF]+\s*)+$")
+
+BOT_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("status", "Job counts, publishers & queue depth"),
+    ("queue", "List last 10 non-published jobs"),
+    ("keys", "DubPipe API key rotator status"),
+    ("retry", "Retry failed or paused job (/retry <id>)"),
+    ("cancel", "Cancel active caption/dub edit session"),
+    ("help", "Show all commands and usage"),
+    ("start", "Show FlowRelay Studio command menu"),
+)
 
 
 def _format_models_line(models: str, max_len: int = _TG_MODELS_MAX_LEN) -> str:
@@ -421,6 +436,23 @@ class StudioBot:
             markup = keyboard if idx == len(chunks) - 1 else None
             await self._bot.send_message(chat_id=chat_id, text=chunk, reply_markup=markup)
 
+    async def _run_scheduled_queue_check(self) -> None:
+        if not self.publishers:
+            return
+        with self.session_factory() as db:
+            try:
+                await run_scheduler_tick(
+                    db,
+                    None,
+                    self.tunnel_url,
+                    publishers=self.publishers,
+                    media_serve_dir=self.media_serve_dir,
+                    publish_lock=self.publish_lock,
+                    on_publish_notify=self.send_admin_notice,
+                )
+            except Exception as exc:
+                logger.error("Queued publish check failed: %s", redact_secrets(str(exc)))
+
     async def _run_post_now(self, job_id: int) -> None:
         if not self.publishers:
             await self.send_admin_notice(
@@ -482,11 +514,23 @@ class StudioBot:
                 job.updated_at = now
                 job.posts[0].review_status = ReviewStatus.APPROVED
                 job.posts[0].approved_at = now
+                targets_label = self._target_labels(job, job.posts[0])
+                remaining_sec = get_cooldown_remaining_seconds(db_session=db, now_utc=now)
                 db.commit()
-            await query.edit_message_text(
-                f"✅ APPROVED (Job #{job_id}) — queued for next IST window "
-                "(08:00–10:00 or 19:00–22:00 IST)."
-            )
+            if remaining_sec <= 0.0:
+                await query.edit_message_text(
+                    f"✅ Added Job #{job_id} to queue — 2h window is clear, "
+                    f"publishing to {targets_label} now!"
+                )
+                if self.publishers:
+                    self._spawn_bg(self._run_scheduled_queue_check())
+            else:
+                mins_left = int(math.ceil(remaining_sec / 60.0))
+                ready_at = now + timedelta(seconds=remaining_sec)
+                await query.edit_message_text(
+                    f"✅ Added Job #{job_id} to queue — 2h cooldown active ({mins_left}m left). "
+                    f"Will auto-publish after {_format_ist(ready_at)}."
+                )
             return
 
         if action == "postnow":
@@ -809,15 +853,31 @@ class StudioBot:
         del context
         if not self._is_authorized(update):
             return
-        await update.message.reply_text(
-            "FlowRelay Studio Commands:\n"
-            "/status — job counts, queue depth & IST clock\n"
-            "/queue — last 10 non-published jobs\n"
-            "/keys — read-only DubPipe API key rotator status\n"
-            "/retry <job_id> — retry FAILED_DUB / PAUSED / FAILED_PUBLISH\n"
-            "/cancel — cancel active caption/dub edit session\n"
-            "/help — show this menu"
-        )
+        lines = ["FlowRelay Studio Commands:"]
+        lines.extend(f"/{cmd} — {desc}" for cmd, desc in BOT_COMMANDS)
+        await update.message.reply_text("\n".join(lines))
+
+    async def register_command_menu(self) -> None:
+        """Register Telegram's native `/` menu button strictly for TG_ADMIN_CHAT_ID."""
+        if not self.admin_chat_id:
+            return
+        chat_id = self._admin_chat_int()
+        commands = [BotCommand(command=cmd, description=desc) for cmd, desc in BOT_COMMANDS]
+        try:
+            await self._bot.set_my_commands(
+                commands=commands,
+                scope=BotCommandScopeChat(chat_id=chat_id),
+            )
+            await self._bot.set_chat_menu_button(
+                chat_id=chat_id,
+                menu_button=MenuButtonCommands(),
+            )
+            logger.info("Registered %d Telegram bot menu commands for admin chat.", len(commands))
+        except Exception as exc:
+            logger.warning(
+                "Could not register Telegram command menu: %s",
+                redact_secrets(str(exc)),
+            )
 
     def build_application(self, bot_token: str | None = None) -> Application:
         """Build python-telegram-bot v22 Application (never calls run_polling!)."""
@@ -839,6 +899,7 @@ class StudioBot:
         app.add_handler(CommandHandler("retry", self.cmd_retry))
         app.add_handler(CommandHandler("cancel", self.cmd_cancel))
         app.add_handler(CommandHandler("help", self.cmd_help))
+        app.add_handler(CommandHandler("start", self.cmd_help))
         app.add_handler(CallbackQueryHandler(self.handle_callback))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_admin_text))
         self._app = app

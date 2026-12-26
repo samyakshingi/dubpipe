@@ -99,8 +99,12 @@ class DubPipeClient:
         elapsed = round(time.monotonic() - t0, 3)
         stdout = stdout_b.decode("utf-8", errors="replace")
         stderr_raw = stderr_b.decode("utf-8", errors="replace")
-        stderr_tail = redact_secrets(stderr_raw[-2000:])
         rc = int(proc.returncode if proc.returncode is not None else 1)
+        if not stderr_raw.strip() and rc != 0 and rc != EXIT_PAUSED_NO_KEYS and stdout.strip():
+            # DubPipe CLI prints Rich/Typer `Error:` diagnostics to stdout on exit != 0.
+            stderr_tail = redact_secrets(stdout[-2000:])
+        else:
+            stderr_tail = redact_secrets(stderr_raw[-2000:])
 
         status: Literal["ok", "paused_no_keys", "error"]
         if rc == 0:
@@ -218,3 +222,33 @@ class DubPipeClient:
             "--json",
         ]
         return await self._exec(args, expect_json=True)
+
+    async def keys_status(
+        self,
+        *,
+        log_limit: int = 15,
+        config_path: Path | None = None,
+    ) -> DubPipeCommandResult:
+        """Invoke `dubpipe keys status --logs <n>` (read-only view; syncs env fingerprints)."""
+        args = ["keys", "status", "--logs", str(max(0, int(log_limit)))]
+        if config_path is not None:
+            args.extend(["--config", str(config_path)])
+        return await self._exec(args, expect_json=False)
+
+    async def reset_keys(
+        self,
+        alias_or_id: str,
+        *,
+        model: str | None = None,
+        config_path: Path | None = None,
+    ) -> DubPipeCommandResult:
+        """Invoke `dubpipe keys reset <alias_or_id> [--model <model>]` (list args only)."""
+        target = alias_or_id.strip()
+        if not target:
+            raise ValueError("alias_or_id must not be empty.")
+        args = ["keys", "reset", target]
+        if model and model.strip():
+            args.extend(["--model", model.strip()])
+        if config_path is not None:
+            args.extend(["--config", str(config_path)])
+        return await self._exec(args, expect_json=False)

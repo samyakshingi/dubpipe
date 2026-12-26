@@ -6,6 +6,11 @@ import asyncio
 import signal
 import sys
 
+import uvicorn
+
+from flowrelay.api.app import create_app
+from flowrelay.api.deps import AppContext
+from flowrelay.api.events import EventBus
 from flowrelay.bot.studio_bot import StudioBot
 from flowrelay.config.settings import settings
 from flowrelay.database.migrations import ensure_schema
@@ -108,11 +113,16 @@ async def run_flowrelay() -> None:
     # 1. Local HTTP 206 media server (daemon thread on 127.0.0.1)
     start_media_server(port=settings.PORT_LOCAL_SERVER)
 
-    # 2. Shared publish lock, multi-platform publishers, DubPipe CLI client, GPU queue & StudioBot
+    # 2. Shared publish lock, event bus, multi-platform publishers, DubPipe client, queue & StudioBot
     publish_lock = asyncio.Lock()
+    event_bus = EventBus()
     publishers = _build_publishers()
     dubpipe_client = DubPipeClient()
-    queue = DubPipeWorkerQueue(session_factory=SessionLocal, client=dubpipe_client)
+    queue = DubPipeWorkerQueue(
+        session_factory=SessionLocal,
+        client=dubpipe_client,
+        on_state_change=event_bus.publish,
+    )
     studio_bot = StudioBot(
         session_factory=SessionLocal,
         queue=queue,
@@ -128,6 +138,7 @@ async def run_flowrelay() -> None:
     ptb_app = studio_bot.build_application(settings.TG_BOT_TOKEN)
     await ptb_app.initialize()
     await ptb_app.start()
+    await studio_bot.register_command_menu()
     if ptb_app.updater is not None:
         await ptb_app.updater.start_polling(drop_pending_updates=False)
 
@@ -153,6 +164,7 @@ async def run_flowrelay() -> None:
             "tunnel_url": settings.CLOUDFLARE_TUNNEL_URL,
             "publish_lock": publish_lock,
             "on_publish_notify": studio_bot.send_admin_notice,
+            "on_state_change": event_bus.publish,
         },
         id="ist_publish_tick",
     )
@@ -173,6 +185,38 @@ async def run_flowrelay() -> None:
         queue, SessionLocal, notify_cb=studio_bot.send_admin_notice
     )
     await tg_client.start()
+
+    # 7. FastAPI Web Studio backend (in-process on existing ProactorEventLoop)
+    api_server: uvicorn.Server | None = None
+    api_task: asyncio.Task[None] | None = None
+    if settings.STUDIO_UI_ENABLED:
+        ctx = AppContext(
+            session_factory=SessionLocal,
+            queue=queue,
+            client=dubpipe_client,
+            publishers=publishers,
+            publish_lock=publish_lock,
+            event_bus=event_bus,
+            config=settings,
+            notify_cb=studio_bot.send_admin_notice,
+        )
+        fastapi_app = create_app(ctx)
+        uv_cfg = uvicorn.Config(
+            fastapi_app,
+            host=settings.STUDIO_UI_HOST,
+            port=settings.STUDIO_UI_PORT,
+            loop="none",
+            log_level="warning",
+        )
+        api_server = uvicorn.Server(uv_cfg)
+        api_task = asyncio.create_task(api_server.serve(), name="studio-fastapi")
+        logger.info(
+            "Web Studio API listening on http://%s:%d",
+            settings.STUDIO_UI_HOST,
+            settings.STUDIO_UI_PORT,
+        )
+    else:
+        logger.info("Web Studio API disabled (STUDIO_UI_ENABLED=false).")
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -200,6 +244,12 @@ async def run_flowrelay() -> None:
         pass
     finally:
         logger.info("Shutting down FlowRelay cleanly...")
+        if api_server is not None and api_task is not None:
+            api_server.should_exit = True
+            try:
+                await asyncio.wait_for(api_task, timeout=5.0)
+            except (TimeoutError, asyncio.CancelledError, Exception):
+                api_task.cancel()
         try:
             await tg_client.disconnect()
         except Exception:

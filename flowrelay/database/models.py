@@ -168,6 +168,8 @@ class Post(Base):
     target_publish_time = Column(DateTime, nullable=True)
     external_post_id = Column(String, nullable=True)
     external_permalink = Column(String(512), nullable=True)
+    publish_instagram_override = Column(Boolean, nullable=True)
+    publish_youtube_override = Column(Boolean, nullable=True)
 
     job = relationship("Job", back_populates="posts")
     brand = relationship("Brand", back_populates="posts")

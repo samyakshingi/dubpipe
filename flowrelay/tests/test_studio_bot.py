@@ -17,7 +17,7 @@ from flowrelay.bot.keyboards import (
     build_redub_keyboard,
     parse_callback_data,
 )
-from flowrelay.bot.studio_bot import StudioBot
+from flowrelay.bot.studio_bot import BOT_COMMANDS, StudioBot
 from flowrelay.config.settings import settings
 from flowrelay.database.migrations import ensure_schema
 from flowrelay.database.models import (
@@ -445,5 +445,128 @@ async def test_send_approval_card_video_meta_models_and_timeout_fallback(tmp_pat
     assert "Full Hinglish caption body." in timeout_bot.messages[0]["text"]
     assert timeout_bot.messages[0]["reply_markup"] is not None
     assert len(timeout_bot.messages[0]["reply_markup"].inline_keyboard) > 0
+
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_add_to_queue_publishes_immediately_or_waits_for_2h_cooldown(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    engine = create_sqlite_engine(tmp_path / "queue_2h.db")
+    ensure_schema(engine)
+    sf = create_session_factory(engine)
+    serve_dir = tmp_path / "media_out"
+    job1_id = _seed_review_job(sf, serve_dir, caption="First reel")
+
+    kb = build_approval_keyboard(job1_id)
+    assert kb.inline_keyboard[0][0].text == "✅ Add to Queue"
+
+    pub = _FakePublisher()
+    studio = StudioBot(
+        session_factory=sf,
+        queue=_FakeQueue(),
+        client=_FakeClient(),
+        publisher=pub,
+        admin_chat_id="123456",
+        tunnel_url="https://demo.trycloudflare.com",
+        media_serve_dir=serve_dir,
+        bot=_FakeBot(),
+    )
+
+    # Case 1: No post in last 2h -> publishes immediately!
+    qry1 = _FakeQuery(f"fr:approve:{job1_id}")
+    await studio.handle_callback(
+        SimpleNamespace(effective_chat=SimpleNamespace(id=123456), callback_query=qry1),
+        None,
+    )
+    assert "publishing" in qry1.edited_texts[-1].lower()
+    await asyncio.gather(*list(studio._bg_tasks))
+    assert pub.calls == 1
+    with sf() as db:
+        assert db.query(Job).filter_by(job_id=job1_id).one().status == JobStatus.PUBLISHED
+
+    # Case 2: Second job approved 30m after a PUBLISHED job -> held in queue (~90m left)
+    with sf() as db:
+        j1 = db.query(Job).filter_by(job_id=job1_id).one()
+        j1.updated_at = datetime.now(timezone.utc) - timedelta(minutes=30)
+        j2 = Job(source_platform="telegram_channel", status=JobStatus.IN_REVIEW)
+        db.add(j2)
+        db.flush()
+        db.add(
+            Post(
+                job_id=j2.job_id,
+                media_type=MediaType.REEL,
+                headline="Second",
+                cjp_caption="Second reel",
+                asset_paths=[str(serve_dir / "job1_fr_1_hi.mp4")],
+            )
+        )
+        db.commit()
+        job2_id = int(j2.job_id)
+
+    qry2 = _FakeQuery(f"fr:approve:{job2_id}")
+    await studio.handle_callback(
+        SimpleNamespace(effective_chat=SimpleNamespace(id=123456), callback_query=qry2),
+        None,
+    )
+    assert "cooldown active" in qry2.edited_texts[-1].lower()
+    assert len(studio._bg_tasks) == 0
+    assert pub.calls == 1
+    with sf() as db:
+        assert db.query(Job).filter_by(job_id=job2_id).one().status == JobStatus.APPROVED
+
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_register_command_menu_and_help(tmp_path: Path) -> None:
+    engine = create_sqlite_engine(tmp_path / "menu.db")
+    ensure_schema(engine)
+    sf = create_session_factory(engine)
+
+    class _MenuBot(_FakeBot):
+        def __init__(self) -> None:
+            super().__init__()
+            self.registered_commands = None
+            self.registered_scope = None
+            self.menu_button_call = None
+
+        async def set_my_commands(self, commands, scope=None) -> None:
+            self.registered_commands = list(commands)
+            self.registered_scope = scope
+
+        async def set_chat_menu_button(self, chat_id=None, menu_button=None) -> None:
+            self.menu_button_call = (chat_id, menu_button)
+
+    menu_bot = _MenuBot()
+    studio = StudioBot(
+        session_factory=sf,
+        queue=_FakeQueue(),
+        client=_FakeClient(),
+        admin_chat_id="123456",
+        media_serve_dir=tmp_path / "media_out",
+        bot=menu_bot,
+    )
+    await studio.register_command_menu()
+    assert menu_bot.registered_commands is not None
+    assert [c.command for c in menu_bot.registered_commands] == [c for c, _ in BOT_COMMANDS]
+    assert menu_bot.registered_scope.chat_id == 123456
+    assert menu_bot.menu_button_call is not None
+    assert menu_bot.menu_button_call[0] == 123456
+    assert menu_bot.menu_button_call[1].type == "commands"
+
+    help_reply = AsyncMock()
+    await studio.cmd_help(
+        SimpleNamespace(
+            effective_chat=SimpleNamespace(id=123456),
+            message=SimpleNamespace(reply_text=help_reply),
+        ),
+        None,
+    )
+    help_text = help_reply.call_args.args[0]
+    assert all(f"/{cmd}" in help_text for cmd, _ in BOT_COMMANDS)
 
     engine.dispose()

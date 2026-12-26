@@ -90,6 +90,7 @@ class DubPipeWorkerQueue:
         *,
         on_review_ready: Callable[[int], Awaitable[None]] | None = None,
         on_status_notify: Callable[[str], Awaitable[None]] | None = None,
+        on_state_change: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
         max_concurrent_jobs: int | None = None,
         workspaces_dir: Path | None = None,
         media_serve_dir: Path | None = None,
@@ -100,6 +101,7 @@ class DubPipeWorkerQueue:
         self.client = client or DubPipeClient()
         self.on_review_ready = on_review_ready
         self.on_status_notify = on_status_notify
+        self.on_state_change = on_state_change
         self.max_concurrent_jobs = max(
             1,
             int(max_concurrent_jobs)
@@ -131,6 +133,22 @@ class DubPipeWorkerQueue:
             await self.on_status_notify(message)
         except Exception as exc:
             logger.warning("Status notification callback failed: %s", exc)
+
+    async def _emit_state(self, event_type: str, payload: dict[str, object]) -> None:
+        if self.on_state_change is None:
+            return
+        try:
+            await self.on_state_change(event_type, payload)
+        except Exception as exc:
+            logger.warning("State-change callback failed (%s): %s", event_type, exc)
+
+    def get_queue_snapshot(self) -> dict[str, object]:
+        """Return live in-flight IDs, queued count, and concurrency slot cap."""
+        return {
+            "inflight_job_ids": sorted(self._inflight_job_ids),
+            "queued_count": self._queue.qsize(),
+            "max_concurrent": self.max_concurrent_jobs,
+        }
 
     def start(self, num_workers: int | None = None) -> None:
         """Spawn background worker coroutine(s) consuming the asyncio queue."""
@@ -183,6 +201,10 @@ class DubPipeWorkerQueue:
                 note=note,
             )
         )
+        await self._emit_state(
+            "queue_changed",
+            {"job_id": job_id, "action": action, "event": "enqueued", **self.get_queue_snapshot()},
+        )
         return True
 
     async def _worker_loop(self) -> None:
@@ -195,6 +217,10 @@ class DubPipeWorkerQueue:
             finally:
                 self._inflight_job_ids.discard(task.job_id)
                 self._queue.task_done()
+                await self._emit_state(
+                    "queue_changed",
+                    {"job_id": task.job_id, "event": "finished", **self.get_queue_snapshot()},
+                )
 
     def _fallback_retry_dt(self) -> datetime:
         return self._now() + timedelta(minutes=self.fallback_retry_minutes)
@@ -294,6 +320,10 @@ class DubPipeWorkerQueue:
                     job.updated_at = self._now()
                     dub_run.dub_config = str(cfg_path)
                     db.commit()
+                    await self._emit_state(
+                        "job_updated",
+                        {"job_id": task.job_id, "status": JobStatus.DUBBING.value},
+                    )
 
             # Stage A: Dubbing subprocess (run / resume / redub / feedback)
             if task.action != "caption_only":
@@ -335,6 +365,11 @@ class DubPipeWorkerQueue:
                         retry_at=retry_dt,
                         detail=res.stderr_tail or "Paused on API quota (exit 75).",
                     )
+                    await self._emit_state(
+                        "job_updated",
+                        {"job_id": task.job_id, "status": JobStatus.DUB_PAUSED_NO_KEYS.value, "pause_stage": "dub"},
+                    )
+                    await self._emit_state("keys_changed", {"job_id": task.job_id, "reason": "paused_dub"})
                     await self._notify(
                         f"⏸️ Job #{task.job_id} paused (API quota reached). "
                         f"Auto-resuming at {_format_ist_time(retry_dt)}."
@@ -345,6 +380,10 @@ class DubPipeWorkerQueue:
                     self._mark_failed(
                         task.job_id,
                         res.stderr_tail or f"dubpipe exited {res.returncode}",
+                    )
+                    await self._emit_state(
+                        "job_updated",
+                        {"job_id": task.job_id, "status": JobStatus.FAILED_DUB.value},
                     )
                     await self._notify(
                         f"❌ Job #{task.job_id} dubbing failed. "
@@ -440,6 +479,11 @@ class DubPipeWorkerQueue:
                         retry_at=retry_dt,
                         detail=str((cap.parsed_json or {}).get("reason") or cap.stderr_tail),
                     )
+                    await self._emit_state(
+                        "job_updated",
+                        {"job_id": task.job_id, "status": JobStatus.DUB_PAUSED_NO_KEYS.value, "pause_stage": "caption"},
+                    )
+                    await self._emit_state("keys_changed", {"job_id": task.job_id, "reason": "paused_caption"})
                     await self._notify(
                         f"⏸️ Job #{task.job_id} dubbing finished, caption paused on API quota — "
                         f"auto-resuming at {_format_ist_time(retry_dt)}."
@@ -486,6 +530,10 @@ class DubPipeWorkerQueue:
                     post.review_status = ReviewStatus.PENDING
                 db.commit()
 
+            await self._emit_state(
+                "job_updated",
+                {"job_id": task.job_id, "status": JobStatus.IN_REVIEW.value},
+            )
             if self.on_review_ready is not None:
                 await self.on_review_ready(task.job_id)
             else:

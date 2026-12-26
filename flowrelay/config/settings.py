@@ -19,7 +19,7 @@ REPO_ROOT = FLOWRELAY_ROOT.parent
 IST_TIMEZONE = ZoneInfo("Asia/Kolkata")
 IST_MORNING_WINDOW: tuple[int, int] = (8, 10)
 IST_EVENING_WINDOW: tuple[int, int] = (19, 22)
-MIN_PUBLISH_COOLDOWN_MINUTES = 60
+MIN_PUBLISH_COOLDOWN_MINUTES = 120
 AUTO_EXPIRE_HOURS = 6
 GC_RETENTION_HOURS = 24
 MAX_JOB_RETRIES = 3
@@ -99,6 +99,11 @@ def _parse_bool(raw: str, default: bool) -> bool:
     return default
 
 
+def _parse_csv(raw: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    items = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return items if items else default
+
+
 def _default_dubpipe_exe() -> Path:
     if os.name == "nt":
         return (REPO_ROOT / ".venv" / "Scripts" / "dubpipe.exe").resolve()
@@ -144,6 +149,23 @@ class Settings:
     YOUTUBE_MADE_FOR_KIDS: bool = False
     YOUTUBE_CONTAINS_SYNTHETIC_MEDIA: bool = True
     YOUTUBE_DEFAULT_LANGUAGE: str = "hi"
+    STUDIO_UI_ENABLED: bool = True
+    STUDIO_UI_HOST: str = "127.0.0.1"
+    STUDIO_UI_PORT: int = 8080
+    STUDIO_UI_PASSWORD_HASH: str = ""
+    STUDIO_UI_PASSWORD: str = ""
+    STUDIO_UI_SESSION_SECRET: str = ""
+    STUDIO_UI_SESSION_DAYS: int = 7
+    STUDIO_UI_COOKIE_SECURE: str = "auto"
+    STUDIO_UI_ALLOWED_ORIGINS: tuple[str, ...] = (
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://localhost:5173",
+    )
+    STUDIO_UI_DIST_DIR: Path = FLOWRELAY_ROOT / "web" / "dist"
+    STUDIO_UI_MAX_UPLOAD_MB: int = 500
+    DUBPIPE_ROTATOR_DB_PATH: Path = REPO_ROOT / "state" / "api_key_rotator.db"
+    DUBPIPE_VOICE_CATALOG_PATH: Path = REPO_ROOT / "configs" / "style_guides" / "voice_catalog.yaml"
     IST_TIMEZONE: ZoneInfo = IST_TIMEZONE
     IST_MORNING_WINDOW: tuple[int, int] = IST_MORNING_WINDOW
     IST_EVENING_WINDOW: tuple[int, int] = IST_EVENING_WINDOW
@@ -228,6 +250,45 @@ def load_settings(*, env_file: Path | None = None, reset_warnings: bool = False)
             _env_with_alias("YOUTUBE_CONTAINS_SYNTHETIC_MEDIA"), True
         ),
         YOUTUBE_DEFAULT_LANGUAGE=_env_with_alias("YOUTUBE_DEFAULT_LANGUAGE", default="hi") or "hi",
+        STUDIO_UI_ENABLED=_parse_bool(_env_with_alias("STUDIO_UI_ENABLED"), True),
+        STUDIO_UI_HOST=_env_with_alias("STUDIO_UI_HOST", default="127.0.0.1") or "127.0.0.1",
+        STUDIO_UI_PORT=max(1, _parse_int(_env_with_alias("STUDIO_UI_PORT"), 8080)),
+        STUDIO_UI_PASSWORD_HASH=_env_with_alias("STUDIO_UI_PASSWORD_HASH"),
+        STUDIO_UI_PASSWORD=_env_with_alias("STUDIO_UI_PASSWORD"),
+        STUDIO_UI_SESSION_SECRET=_env_with_alias("STUDIO_UI_SESSION_SECRET"),
+        STUDIO_UI_SESSION_DAYS=max(1, _parse_int(_env_with_alias("STUDIO_UI_SESSION_DAYS"), 7)),
+        STUDIO_UI_COOKIE_SECURE=(
+            _env_with_alias("STUDIO_UI_COOKIE_SECURE", default="auto").lower()
+            if _env_with_alias("STUDIO_UI_COOKIE_SECURE", default="auto").lower()
+            in {"true", "false", "auto"}
+            else "auto"
+        ),
+        STUDIO_UI_ALLOWED_ORIGINS=_parse_csv(
+            _env_with_alias("STUDIO_UI_ALLOWED_ORIGINS"),
+            (
+                "http://127.0.0.1:8080",
+                "http://localhost:8080",
+                "http://localhost:5173",
+            ),
+        ),
+        STUDIO_UI_DIST_DIR=_resolve_path(
+            _env_with_alias("STUDIO_UI_DIST_DIR"),
+            FLOWRELAY_ROOT / "web" / "dist",
+            base=FLOWRELAY_ROOT,
+        ),
+        STUDIO_UI_MAX_UPLOAD_MB=max(
+            1, _parse_int(_env_with_alias("STUDIO_UI_MAX_UPLOAD_MB"), 500)
+        ),
+        DUBPIPE_ROTATOR_DB_PATH=_resolve_path(
+            _env_with_alias("DUBPIPE_ROTATOR_DB_PATH"),
+            REPO_ROOT / "state" / "api_key_rotator.db",
+            base=REPO_ROOT,
+        ),
+        DUBPIPE_VOICE_CATALOG_PATH=_resolve_path(
+            _env_with_alias("DUBPIPE_VOICE_CATALOG_PATH"),
+            REPO_ROOT / "configs" / "style_guides" / "voice_catalog.yaml",
+            base=REPO_ROOT,
+        ),
     )
 
 

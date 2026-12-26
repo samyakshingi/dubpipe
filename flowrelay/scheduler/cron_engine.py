@@ -1,4 +1,4 @@
-"""Async IST-window multi-platform publishing engine (Instagram Reels + YouTube Shorts)."""
+"""Async 24/7 rolling 2-hour queue publishing engine (Instagram Reels + YouTube Shorts)."""
 
 from __future__ import annotations
 
@@ -66,38 +66,76 @@ def is_within_ist_window(now_dt: datetime | None = None) -> bool:
     return False
 
 
+def get_cooldown_remaining_seconds(
+    brand_id: int | None = None,
+    db_session: Session | None = None,
+    *,
+    now_utc: datetime | None = None,
+    cooldown_minutes: int = MIN_PUBLISH_COOLDOWN_MINUTES,
+) -> float:
+    """Seconds remaining in the rolling cooldown after the latest published job/publication."""
+    close_session = False
+    if db_session is None:
+        db_session = SessionLocal()
+        close_session = True
+    try:
+        latest_ts: datetime | None = None
+
+        job_q = db_session.query(Job).filter(Job.status == JobStatus.PUBLISHED)
+        if brand_id is not None:
+            job_q = job_q.filter(Job.brand_id == brand_id)
+        last_job = job_q.order_by(Job.updated_at.desc()).first()
+        if last_job is not None and last_job.updated_at is not None:
+            latest_ts = _as_utc(last_job.updated_at)
+
+        pub_q = db_session.query(PostPublication).filter(
+            PostPublication.status == "PUBLISHED",
+            PostPublication.published_at.isnot(None),
+        )
+        if brand_id is not None:
+            pub_q = pub_q.join(Post, Post.post_id == PostPublication.post_id).filter(
+                Post.brand_id == brand_id
+            )
+        last_pub = pub_q.order_by(PostPublication.published_at.desc()).first()
+        if last_pub is not None and last_pub.published_at is not None:
+            pub_ts = _as_utc(last_pub.published_at)
+            if latest_ts is None or pub_ts > latest_ts:
+                latest_ts = pub_ts
+
+        if latest_ts is None:
+            return 0.0
+
+        now = _as_utc(now_utc)
+        elapsed = now - latest_ts
+        min_gap = timedelta(minutes=cooldown_minutes)
+        remaining = (min_gap - elapsed).total_seconds()
+        return max(0.0, remaining)
+    finally:
+        if close_session:
+            db_session.close()
+
+
 def is_pacing_cooldown_clear(
     brand_id: int | None = None,
     db_session: Session | None = None,
     *,
     now_utc: datetime | None = None,
 ) -> bool:
-    """Return True if at least MIN_PUBLISH_COOLDOWN_MINUTES elapsed since last PUBLISHED job."""
-    close_session = False
-    if db_session is None:
-        db_session = SessionLocal()
-        close_session = True
-    try:
-        query = db_session.query(Job).filter(Job.status == JobStatus.PUBLISHED)
-        if brand_id is not None:
-            query = query.filter(Job.brand_id == brand_id)
-        last_job = query.order_by(Job.updated_at.desc()).first()
-        if last_job is None or last_job.updated_at is None:
-            return True
-        now = _as_utc(now_utc)
-        elapsed = now - _as_utc(last_job.updated_at)
-        min_gap = timedelta(minutes=MIN_PUBLISH_COOLDOWN_MINUTES)
-        if elapsed < min_gap:
-            logger.info(
-                "Pacing cooldown active: %.1fm elapsed (< %dm).",
-                elapsed.total_seconds() / 60.0,
-                MIN_PUBLISH_COOLDOWN_MINUTES,
-            )
-            return False
-        return True
-    finally:
-        if close_session:
-            db_session.close()
+    """Return True if at least MIN_PUBLISH_COOLDOWN_MINUTES elapsed since the last publish."""
+    remaining = get_cooldown_remaining_seconds(
+        brand_id=brand_id,
+        db_session=db_session,
+        now_utc=now_utc,
+        cooldown_minutes=MIN_PUBLISH_COOLDOWN_MINUTES,
+    )
+    if remaining > 0.0:
+        logger.info(
+            "Rolling %dm queue cooldown active: %.1fm remaining.",
+            MIN_PUBLISH_COOLDOWN_MINUTES,
+            remaining / 60.0,
+        )
+        return False
+    return True
 
 
 def get_next_approved_job(
@@ -200,16 +238,27 @@ def _resolve_target_platforms(
     ordered_keys: list[str] = [k for k in ("instagram", "youtube") if k in pub_map]
     ordered_keys.extend(k for k in pub_map if k not in ordered_keys)
 
+    ig_override = getattr(post, "publish_instagram_override", None)
+    yt_override = getattr(post, "publish_youtube_override", None)
+    ig_enabled = (
+        bool(ig_override)
+        if ig_override is not None
+        else (True if brand is None else bool(brand.publish_instagram))
+    )
+    yt_enabled = (
+        bool(yt_override)
+        if yt_override is not None
+        else (True if brand is None else bool(brand.publish_youtube))
+    )
+
     targets: list[str] = []
     skipped: list[str] = []
     for platform in ordered_keys:
-        if platform == "instagram" and brand is not None and brand.publish_instagram is False:
+        if platform == "instagram" and not ig_enabled:
             skipped.append(platform)
             continue
         if platform == "youtube":
-            if (brand is not None and brand.publish_youtube is False) or (
-                post.media_type != MediaType.REEL
-            ):
+            if (not yt_enabled) or (post.media_type != MediaType.REEL):
                 skipped.append(platform)
                 continue
         targets.append(platform)
@@ -274,6 +323,19 @@ async def _safe_notify(
         logger.warning("Publish notification callback failed: %s", exc)
 
 
+async def _safe_emit_state(
+    state_cb: Callable[[str, dict[str, object]], Awaitable[None]] | None,
+    event_type: str,
+    payload: dict[str, object],
+) -> None:
+    if state_cb is None:
+        return
+    try:
+        await state_cb(event_type, payload)
+    except Exception as exc:
+        logger.warning("State-change callback failed (%s): %s", event_type, exc)
+
+
 async def publish_job_now(
     session: Session,
     job_id: int,
@@ -286,6 +348,7 @@ async def publish_job_now(
     now_utc: datetime | None = None,
     publish_lock: asyncio.Lock | None = None,
     on_publish_notify: Callable[[str], Awaitable[None]] | None = None,
+    on_state_change: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
 ) -> PublishResult | None:
     """Publish a job safely across enabled platforms under `publish_lock` with zero double-posts."""
     pub_map = _normalize_publishers(publisher, publishers)
@@ -470,6 +533,11 @@ async def publish_job_now(
                     f"❌ Job #{job_id} failed publish {job.retry_count}/{MAX_JOB_RETRIES} "
                     f"(moved to FAILED_PUBLISH){done_note}: {combined_err[:300]}",
                 )
+                await _safe_emit_state(
+                    on_state_change,
+                    "job_updated",
+                    {"job_id": job_id, "status": JobStatus.FAILED_PUBLISH.value},
+                )
             else:
                 job.status = JobStatus.APPROVED
                 logger.warning(
@@ -485,6 +553,11 @@ async def publish_job_now(
                     on_publish_notify,
                     f"⚠️ Job #{job_id} publish failed ({job.retry_count}/{MAX_JOB_RETRIES}); "
                     f"will retry{done_note}: {combined_err[:300]}",
+                )
+                await _safe_emit_state(
+                    on_state_change,
+                    "job_updated",
+                    {"job_id": job_id, "status": JobStatus.APPROVED.value},
                 )
             raise failures[0][1]
 
@@ -504,8 +577,14 @@ async def publish_job_now(
             ),
         )
         notice_text = _format_success_notice(job_id, published_rows)
+        permalinks = {r.platform: r.external_permalink for r in published_rows}
 
     await _safe_notify(on_publish_notify, notice_text)
+    await _safe_emit_state(
+        on_state_change,
+        "publish_completed",
+        {"job_id": job_id, "status": JobStatus.PUBLISHED.value, "permalinks": permalinks},
+    )
     return primary_result
 
 
@@ -519,8 +598,9 @@ async def run_scheduler_tick(
     media_serve_dir: Path | None = None,
     publish_lock: asyncio.Lock | None = None,
     on_publish_notify: Callable[[str], Awaitable[None]] | None = None,
+    on_state_change: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
 ) -> Job | None:
-    """Execute one publish tick: Priority 1 PUBLISHING_NOW, Priority 2 IST-window APPROVED."""
+    """Execute one 24/7 tick: Priority 1 PUBLISHING_NOW, Priority 2 queued APPROVED (2h gap)."""
     ref_utc = _as_utc(now_ist) if now_ist is not None else datetime.now(timezone.utc)
 
     # Priority 1: instant override bypasses IST window and pacing cooldown
@@ -542,25 +622,22 @@ async def run_scheduler_tick(
             now_utc=ref_utc,
             publish_lock=publish_lock,
             on_publish_notify=on_publish_notify,
+            on_state_change=on_state_change,
         )
         return urgent if res is not None else None
 
-    # Priority 2: scheduled APPROVED queue
-    in_window = is_within_ist_window(ref_utc)
+    # Priority 2: 24/7 FIFO APPROVED queue gated only by rolling 2h cooldown
     if not is_pacing_cooldown_clear(db_session=session, now_utc=ref_utc):
-        logger.info("Chrono-pacing cooldown active; holding queue.")
+        logger.info("Rolling 2h queue cooldown active; holding queue.")
         return None
 
     candidate = get_next_approved_job(
         db_session=session,
         now_utc=ref_utc,
-        only_due_scheduled=not in_window,
+        only_due_scheduled=False,
     )
     if candidate is None:
-        if not in_window:
-            logger.info("Outside IST windows and no overdue scheduled posts.")
-        else:
-            logger.info("No eligible APPROVED jobs in queue.")
+        logger.info("No eligible APPROVED jobs in queue.")
         return None
 
     res = await publish_job_now(
@@ -574,6 +651,7 @@ async def run_scheduler_tick(
         now_utc=ref_utc,
         publish_lock=publish_lock,
         on_publish_notify=on_publish_notify,
+        on_state_change=on_state_change,
     )
     return candidate if res is not None else None
 
@@ -587,6 +665,7 @@ async def process_scheduled_queue(
     media_serve_dir: Path | None = None,
     publish_lock: asyncio.Lock | None = None,
     on_publish_notify: Callable[[str], Awaitable[None]] | None = None,
+    on_state_change: Callable[[str, dict[str, object]], Awaitable[None]] | None = None,
 ) -> Job | None:
     """Convenience entry point for APScheduler ticks using global settings and SessionLocal."""
     from flowrelay.publishers.instagram import InstagramPublisher
@@ -605,4 +684,5 @@ async def process_scheduled_queue(
             media_serve_dir=media_serve_dir,
             publish_lock=publish_lock,
             on_publish_notify=on_publish_notify,
+            on_state_change=on_state_change,
         )

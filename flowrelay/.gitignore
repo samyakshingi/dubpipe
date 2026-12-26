@@ -8,6 +8,7 @@
 
 # Binaries
 cloudflared.exe
+cloudflared.exe.old
 
 # DB files (keep ORM/migration Python modules!)
 /database/*.db
@@ -33,6 +34,10 @@ cloudflared.exe
 /_legacy_archive/
 /.pytest_cache/
 /*.egg-info/
+/web/node_modules/
+/web/dist/
+/web/.vitest/
+*.tsbuildinfo
 
 # Logs
 /logs/

@@ -38,9 +38,14 @@ flowrelay/logs/
 flowrelay/sessions/
 flowrelay/storage/
 flowrelay/cloudflared.exe
+flowrelay/cloudflared.exe.old
 flowrelay/_legacy_archive/
 flowrelay/.pytest_cache/
 flowrelay/*.egg-info/
+flowrelay/web/node_modules/
+flowrelay/web/dist/
+flowrelay/web/.vitest/
+*.tsbuildinfo
 
 # Python caches & build artifacts
 __pycache__/

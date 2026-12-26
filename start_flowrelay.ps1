@@ -73,9 +73,10 @@ if (-not (Test-Path $DubPipeExe)) {
     exit 1
 }
 
-# Read only non-secret tunnel settings from root .env
+# Read only non-secret tunnel and Studio UI settings from root .env
 $TunnelUrl = ""
 $LocalPort = 8000
+$StudioUiPort = 8080
 foreach ($line in [System.IO.File]::ReadAllLines($EnvFile)) {
     if ($line -match '^\s*(CLOUDFLARE_TUNNEL_URL|TUNNEL_URL)\s*=\s*(.+?)\s*$') {
         $val = $Matches[2].Trim('"').Trim("'")
@@ -84,7 +85,17 @@ foreach ($line in [System.IO.File]::ReadAllLines($EnvFile)) {
         }
     } elseif ($line -match '^\s*PORT_LOCAL_SERVER\s*=\s*(\d+)\s*$') {
         $LocalPort = [int]$Matches[1]
+    } elseif ($line -match '^\s*STUDIO_UI_PORT\s*=\s*(\d+)\s*$') {
+        $StudioUiPort = [int]$Matches[1]
     }
+}
+
+$WebDistIndex = Join-Path $RepoRoot "flowrelay\web\dist\index.html"
+if (-not (Test-Path $WebDistIndex)) {
+    Write-Host "[WARN] Web Studio build missing at $WebDistIndex." -ForegroundColor Yellow
+    Write-Host "       Build it with: cd flowrelay\web; npm run build" -ForegroundColor Yellow
+} else {
+    Write-Host "[OK] Web Studio UI ready: http://127.0.0.1:$StudioUiPort" -ForegroundColor Green
 }
 
 $TunnelProc = $null
